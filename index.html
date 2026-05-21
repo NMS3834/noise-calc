@@ -1,0 +1,963 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>공사소음 피해 보상금 계산기</title>
+<script src="https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"></script>
+<script>
+window.searchAddress = function() {
+  if (typeof daum === 'undefined' || !daum.Postcode) {
+    alert('주소 검색 서비스를 불러오는 중입니다. 인터넷 연결을 확인 후 잠시 후 다시 시도해주세요.');
+    return;
+  }
+
+  // 모달 열기
+  var modal = document.getElementById('addr-modal');
+  modal.classList.add('show');
+  document.body.style.overflow = 'hidden';
+
+  // embed 방식 (popup 대신 페이지 내 삽입)
+  var wrap = document.getElementById('addr-embed-wrap');
+  wrap.innerHTML = '';
+
+  new daum.Postcode({
+    oncomplete: function(data) {
+      var road  = data.roadAddress + (data.buildingName ? ' (' + data.buildingName + ')' : '');
+      var jibun = data.jibunAddress || data.autoJibunAddress || '';
+
+      // 모달 닫기
+      closeAddrModal();
+
+      // 주소 표시
+      document.getElementById('selected-road').textContent  = road;
+      document.getElementById('selected-jibun').textContent = jibun;
+      document.getElementById('addr-selected').classList.add('show');
+
+      // 상세 주소 입력란 표시
+      var dw = document.getElementById('addr-detail-wrap');
+      dw.style.display = 'block';
+      setTimeout(function(){ document.getElementById('addr-detail').focus(); }, 200);
+    },
+    width:  '100%',
+    height: '100%',
+    animation: false,
+  }).embed(wrap);
+};
+
+
+// 대지 면적 단위 변환
+window.convertArea = function(mode) {
+  var val = parseFloat(document.getElementById('site-area').value);
+  var out = document.getElementById('area-converted');
+  if (!val || val <= 0) {
+    out.textContent = '면적을 먼저 입력해주세요.';
+    out.style.color = '#e05050';
+    return;
+  }
+  out.style.color = '#1a9e72';
+  if (mode === 'pyeong') {
+    // 평 → m²
+    var sqm = (val * 3.30579).toFixed(2);
+    out.textContent = val + '평 = ' + sqm + ' m²';
+    document.getElementById('site-area').value = sqm;
+  } else {
+    // m² → 평
+    var pyeong = (val / 3.30579).toFixed(2);
+    out.textContent = val + ' m² = ' + pyeong + '평';
+  }
+};
+
+
+// ── 년도 선택 버튼 ──────────────────────────
+function initYearSelector() {
+  var group = document.getElementById('year-btn-group');
+  if (!group) return;
+  group.innerHTML = '';
+  var years = Object.keys(COMP_STANDARDS).map(Number).sort(function(a,b){return b-a});
+  years.forEach(function(y) {
+    var btn = document.createElement('button');
+    btn.textContent = y + '년 기준';
+    btn.dataset.year = y;
+    btn.style.cssText = 'height:36px;padding:0 16px;font-size:13px;font-weight:600;border-radius:8px;cursor:pointer;transition:all .15s;border:1.5px solid #ddd;background:#fff;color:#888;';
+    btn.onclick = function() { changeYear(parseInt(this.dataset.year)); };
+    if (y === selectedYear) {
+      btn.style.background = '#1a9e72';
+      btn.style.color = '#fff';
+      btn.style.borderColor = '#1a9e72';
+    }
+    group.appendChild(btn);
+  });
+  updateYearDesc(selectedYear);
+}
+
+function changeYear(y) {
+  selectedYear = y;
+  COMP = COMP_STANDARDS[y];
+  // 버튼 스타일 업데이트
+  document.querySelectorAll('#year-btn-group button').forEach(function(btn) {
+    if (parseInt(btn.dataset.year) === y) {
+      btn.style.background = '#1a9e72';
+      btn.style.color = '#fff';
+      btn.style.borderColor = '#1a9e72';
+    } else {
+      btn.style.background = '#fff';
+      btn.style.color = '#888';
+      btn.style.borderColor = '#ddd';
+    }
+  });
+  updateYearDesc(y);
+  // 결과가 표시 중이면 재계산
+  if (document.getElementById('result').classList.contains('on')) {
+    calc();
+  }
+}
+
+function updateYearDesc(y) {
+  var desc = document.getElementById('year-desc');
+  var lbl = document.getElementById('result-year-label');
+  if (desc) desc.textContent = COMP_STANDARDS[y] ? COMP_STANDARDS[y].label : '';
+  if (lbl) lbl.textContent = COMP_STANDARDS[y] ? COMP_STANDARDS[y].label : '';
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+  initYearSelector();
+});
+
+
+window.closeAddrModal = function() {
+  document.getElementById('addr-modal').classList.remove('show');
+  document.body.style.overflow = '';
+  document.getElementById('addr-embed-wrap').innerHTML = '';
+};
+
+// 모달 배경 클릭 시 닫기
+document.addEventListener('DOMContentLoaded', function() {
+  document.getElementById('addr-modal').addEventListener('click', function(e) {
+    if (e.target === this) closeAddrModal();
+  });
+});
+</script>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Apple SD Gothic Neo','Noto Sans KR',sans-serif;background:#f5f6f8;color:#1a1a1a;line-height:1.6;min-height:100vh}
+
+/* ── 잠금 화면 ── */
+#lock-screen{position:fixed;top:0;left:0;width:100%;height:100%;z-index:2147483647;background:#f5f6f8;display:flex;align-items:center;justify-content:center;}
+.lock-card{background:#fff;border:1px solid #e8e8e8;border-radius:20px;padding:44px 40px;width:400px;text-align:center;box-shadow:0 8px 40px rgba(0,0,0,.08)}
+.lock-logo{font-size:11px;font-weight:700;color:#0a7a52;letter-spacing:.06em;margin-bottom:16px}
+.lock-icon{font-size:40px;margin-bottom:16px}
+.lock-title{font-size:22px;font-weight:700;color:#111;margin-bottom:8px}
+.lock-desc{font-size:13px;color:#888;line-height:1.7;margin-bottom:28px}
+.lock-input{width:100%;height:46px;font-size:14px;font-weight:500;padding:0 16px;border:1.5px solid #ddd;border-radius:10px;outline:none;text-align:center;letter-spacing:.08em;transition:border-color .15s;margin-bottom:10px}
+.lock-input:focus{border-color:#1a9e72;box-shadow:0 0 0 3px rgba(26,158,114,.08)}
+.lock-input.error{border-color:#e05050;box-shadow:0 0 0 3px rgba(224,80,80,.08)}
+.lock-error{font-size:12px;color:#e05050;margin-bottom:14px;min-height:18px;display:none}
+.lock-btn{width:100%;height:48px;font-size:15px;font-weight:700;background:#1a9e72;color:#fff;border:none;border-radius:10px;cursor:pointer;transition:background .15s;letter-spacing:.02em}
+.lock-btn:hover{background:#158a61}
+.lock-btn:active{transform:scale(.99)}
+.lock-footer{margin-top:20px;font-size:12px;color:#bbb}
+.lock-footer a{color:#1a9e72;text-decoration:none}
+.lock-attempts{font-size:11px;color:#ccc;margin-top:12px}
+
+
+/* ── 주소 검색 ── */
+.addr-search-wrap{position:relative}
+.addr-input-row{display:flex;gap:8px;margin-bottom:8px}
+.addr-input-row input{flex:1;height:40px;font-size:14px;font-weight:500;padding:0 12px;border:1px solid #ddd;border-radius:8px;background:#fafafa;color:#111;outline:none;transition:border-color .15s}
+.addr-input-row input:focus{border-color:#1a9e72;background:#fff;box-shadow:0 0 0 3px rgba(26,158,114,.08)}
+.addr-search-btn{height:40px;padding:0 16px;font-size:13px;font-weight:600;background:#1a9e72;color:#fff;border:none;border-radius:8px;cursor:pointer;white-space:nowrap;transition:background .15s}
+.addr-search-btn:hover{background:#158a61}
+.addr-result{background:#fff;border:1px solid #e0e0e0;border-radius:8px;overflow:hidden;margin-bottom:8px;display:none}
+.addr-result.show{display:block}
+.addr-result-item{padding:12px 14px;border-bottom:1px solid #f0f0f0;cursor:pointer;transition:background .15s}
+.addr-result-item:last-child{border-bottom:none}
+.addr-result-item:hover{background:#f5fdf9}
+.addr-result-item .zip{font-size:12px;font-weight:700;color:#1a9e72;margin-bottom:4px}
+.addr-result-item .road{font-size:13px;color:#111;margin-bottom:2px}
+.addr-result-item .road .tag{display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:#e6f7f1;color:#0a7a52;margin-right:6px}
+.addr-result-item .jibun{font-size:12px;color:#888}
+.addr-result-item .jibun .tag{display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:#f0f0f0;color:#666;margin-right:6px}
+.addr-selected{background:#f5fdf9;border:1px solid #b5e8d5;border-radius:8px;padding:12px 14px;margin-bottom:8px;display:none}
+.addr-selected.show{display:block}
+.addr-selected .selected-label{font-size:11px;font-weight:700;color:#0a7a52;margin-bottom:4px}
+.addr-selected .selected-addr{font-size:14px;font-weight:500;color:#111;margin-bottom:2px}
+.addr-selected .selected-jibun{font-size:12px;color:#888}
+.addr-detail-input{width:100%;height:40px;font-size:14px;font-weight:500;padding:0 12px;border:1px solid #ddd;border-radius:8px;background:#fafafa;color:#111;outline:none;transition:border-color .15s;display:none}
+.addr-detail-input.show{display:block}
+.addr-detail-input:focus{border-color:#1a9e72;background:#fff;box-shadow:0 0 0 3px rgba(26,158,114,.08)}
+
+
+/* ── 주소 모달 ── */
+#addr-modal{display:none;position:fixed;top:0;left:0;width:100%;height:100%;z-index:99999;background:rgba(0,0,0,.5);align-items:center;justify-content:center}
+#addr-modal.show{display:flex}
+#addr-modal-inner{background:#fff;border-radius:12px;overflow:hidden;width:100%;max-width:500px;box-shadow:0 8px 40px rgba(0,0,0,.2)}
+#addr-modal-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;background:#1a9e72;color:#fff}
+#addr-modal-header span{font-size:15px;font-weight:700}
+#addr-modal-close{background:none;border:none;color:#fff;font-size:22px;cursor:pointer;line-height:1;padding:0 4px}
+#addr-modal-body{height:450px}
+#addr-modal-body iframe{width:100%;height:100%;border:none}
+
+/* ── Header ── */
+.page-header{background:#fff;border-bottom:1px solid #e8e8e8;padding:20px 0}
+.page-header-inner{max-width:900px;margin:0 auto;padding:0 24px;display:flex;align-items:flex-start;justify-content:space-between}
+.header-text .service-badge{display:inline-block;font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:#e6f7f1;color:#0a7a52;margin-bottom:8px;letter-spacing:.03em}
+.page-header h1{font-size:23px;font-weight:700;color:#111;margin-bottom:5px}
+.page-header p{font-size:13px;color:#777}
+.license-chip{display:flex;align-items:center;gap:6px;background:#f0fbf6;border:1px solid #b5e8d5;border-radius:20px;padding:6px 14px;font-size:12px;color:#0a7a52;cursor:pointer;white-space:nowrap;margin-top:4px}
+.license-chip:hover{background:#e0f7ee}
+
+/* ── Container ── */
+.container{max-width:900px;margin:28px auto;padding:0 24px 80px}
+.sec-label{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#999;margin:28px 0 12px}
+.sec-label:first-child{margin-top:0}
+.card{background:#fff;border:1px solid #e8e8e8;border-radius:12px;padding:18px 20px;margin-bottom:10px}
+.card-label{display:block;font-size:12px;font-weight:700;color:#555;margin-bottom:3px}
+.card-hint{font-size:11px;color:#bbb;margin-bottom:9px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.input-row{display:flex;align-items:center;gap:8px}
+.input-row select,.input-row input[type=number]{flex:1;height:40px;font-size:14px;font-weight:500;padding:0 12px;border:1px solid #ddd;border-radius:8px;background:#fafafa;color:#111;outline:none;transition:border-color .15s}
+.input-row select:focus,.input-row input[type=number]:focus{border-color:#1a9e72;background:#fff;box-shadow:0 0 0 3px rgba(26,158,114,.08)}
+.input-unit{font-size:13px;color:#bbb;white-space:nowrap}
+.slider-display{font-size:19px;font-weight:600;color:#111;margin-bottom:6px}
+input[type=range]{width:100%;height:4px;accent-color:#1a9e72;cursor:pointer}
+.notice{display:flex;align-items:flex-start;gap:8px;background:#e6f7f1;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:12px;color:#0a7a52;line-height:1.6}
+.block{background:#fff;border:1px solid #e8e8e8;border-radius:12px;overflow:hidden;margin-bottom:10px}
+.block-header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:#f8f8f8;border-bottom:1px solid #f0f0f0}
+.block-header-left{display:flex;align-items:center;gap:10px}
+.block-name-input{height:30px;font-size:13px;font-weight:600;padding:0 10px;border:1px solid #ddd;border-radius:6px;background:#fff;color:#111;outline:none;width:110px}
+.block-name-input:focus{border-color:#1a9e72}
+.block-body{padding:14px 16px}
+.lines-wrap{padding:0 16px 14px}
+.line-block{background:#f9f9f9;border:1px solid #efefef;border-radius:8px;padding:10px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.line-block:last-child{margin-bottom:0}
+.line-label-input{height:30px;font-size:12px;font-weight:600;padding:0 8px;border:1px solid #ddd;border-radius:6px;background:#fff;color:#111;outline:none;width:100px}
+.line-label-input:focus{border-color:#1a9e72}
+.line-field{display:flex;align-items:center;gap:6px;font-size:12px;color:#666}
+.line-field input{height:30px;font-size:12px;font-weight:500;padding:0 8px;border:1px solid #ddd;border-radius:6px;background:#fff;color:#111;outline:none;width:75px;text-align:center}
+.line-field input:focus{border-color:#1a9e72}
+.line-field span{color:#bbb;white-space:nowrap}
+.del-btn{height:28px;padding:0 10px;font-size:12px;color:#e05050;background:none;border:1px solid #f5c0c0;border-radius:6px;cursor:pointer}
+.del-btn:hover{background:#fff5f5}
+.add-line-btn{height:28px;padding:0 12px;font-size:12px;color:#1a9e72;background:none;border:1px dashed #1a9e72;border-radius:6px;cursor:pointer;margin-top:4px}
+.add-line-btn:hover{background:#f0fbf6}
+.add-block-btn{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;height:42px;font-size:13px;font-weight:600;color:#1a9e72;background:#fff;border:1.5px dashed #1a9e72;border-radius:10px;cursor:pointer}
+.add-block-btn:hover{background:#f0fbf6}
+.table-wrap{background:#fff;border:1px solid #e8e8e8;border-radius:12px;overflow:hidden;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+thead th{padding:9px 12px;text-align:left;font-size:11px;font-weight:700;color:#999;background:#f8f8f8;border-bottom:1px solid #e8e8e8}
+tbody td{padding:7px 10px;border-bottom:1px solid #f0f0f0;color:#222;vertical-align:middle}
+tbody tr:last-child td{border-bottom:none}
+.tbl-input{height:32px;font-size:13px;font-weight:500;padding:0 8px;border:1px solid #ddd;border-radius:6px;background:#fafafa;color:#111;outline:none;text-align:center;transition:border-color .15s}
+.tbl-input:focus{border-color:#1a9e72;background:#fff}
+.tbl-input.sm{width:68px}
+.tbl-unit{font-size:11px;color:#bbb;margin-left:3px}
+.calc-btn{display:block;width:100%;height:52px;font-size:16px;font-weight:700;border:none;border-radius:12px;background:#1a9e72;color:#fff;cursor:pointer;margin:20px 0;transition:background .15s,transform .1s;letter-spacing:.02em}
+.calc-btn:hover{background:#158a61}
+.calc-btn:active{transform:scale(.99)}
+.btype-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+.btype-tab{padding:9px 18px;border-radius:8px;border:1.5px solid #ddd;background:#fff;font-size:14px;font-weight:500;color:#888;cursor:pointer;transition:all .15s}
+.btype-tab:hover{border-color:#1a9e72;color:#1a9e72}
+.btype-tab.active{border-color:#1a9e72;background:#1a9e72;color:#fff}
+.result{display:none}
+.result.on{display:block}
+.result-divider{border:none;border-top:2px solid #e8e8e8;margin:32px 0 28px}
+.result-title{font-size:18px;font-weight:700;color:#111;margin-bottom:20px}
+.summary-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:20px}
+.sum-card{background:#fff;border:1px solid #e8e8e8;border-radius:12px;padding:16px;text-align:center}
+.sum-card .sl{font-size:11px;color:#999;margin-bottom:6px}
+.sum-card .sv{font-size:22px;font-weight:700;color:#111}
+.sum-card .ss{font-size:11px;color:#aaa;margin-top:4px}
+.sum-card.highlight{border-color:#1a9e72;background:#f0fbf6}
+.sum-card.highlight .sv{color:#1a9e72}
+.detail-table thead th{background:#f4f4f4}
+.total-row td{font-weight:700!important;background:#f8f8f8!important;border-top:2px solid #e0e0e0!important}
+.dbadge{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;white-space:nowrap}
+.badge-ok{background:#e6f7f1;color:#0a7a52}
+.badge-lv1{background:#fff5e0;color:#9a6300}
+.badge-lv2{background:#fff0e8;color:#b84c1a}
+.badge-lv3{background:#fff0f0;color:#b82020}
+.range-box{background:#fff;border:1px solid #e8e8e8;border-radius:12px;padding:16px 20px;margin-bottom:16px}
+.range-row{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #f0f0f0;font-size:14px}
+.range-row:last-child{border:none;font-weight:700}
+.range-row .rl{color:#777}
+.src-box{background:#fff;border:1px solid #e8e8e8;border-radius:12px;overflow:hidden;margin-bottom:16px}
+.src-hd{padding:12px 16px;background:#f8f8f8;border-bottom:1px solid #e8e8e8;font-size:12px;font-weight:700;color:#666}
+.src-row{padding:12px 16px;border-bottom:1px solid #f0f0f0;font-size:12px;color:#444;line-height:1.7}
+.src-row:last-child{border:none}
+.ref-table thead th,.ref-table td{text-align:center}
+.disc{font-size:12px;color:#aaa;line-height:1.7;padding:14px 16px;background:#f8f8f8;border-radius:10px;margin-bottom:16px}
+.reset-btn{font-size:14px;color:#888;background:none;border:1px solid #ddd;padding:10px 20px;border-radius:8px;cursor:pointer}
+.reset-btn:hover{background:#f4f4f4}
+@media(max-width:600px){.grid2{grid-template-columns:1fr}.summary-grid{grid-template-columns:1fr 1fr}.btype-tab{font-size:13px;padding:8px 14px}}
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════
+     잠금 화면
+══════════════════════════════════════════ -->
+<div id="lock-screen">
+  <div class="lock-card">
+    <div class="lock-logo">공사소음 피해 보상금 계산기</div>
+    <div class="lock-icon">🔐</div>
+    <h2 class="lock-title">라이선스 인증</h2>
+    <p class="lock-desc">
+      구매 후 이메일로 발송된<br>
+      라이선스 키를 입력해주세요.
+    </p>
+    <input id="license-input" class="lock-input" type="text"
+      placeholder="NOISE-XXXX-XXXX-XXXX-XXXX"
+      oninput="this.value=this.value.toUpperCase()"
+      onkeypress="if(event.key==='Enter')verifyLicense()">
+    <p id="license-error" class="lock-error"></p>
+    <button class="lock-btn" onclick="verifyLicense()">인증하기</button>
+    <p class="lock-footer">
+      라이선스가 없으신가요? <a href="https://www.kicab.co.kr" target="_blank">구매하기 →</a>
+    </p>
+    <p class="lock-attempts" id="attempts-msg"></p>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     본문 (인증 후 표시)
+══════════════════════════════════════════ -->
+<header class="page-header">
+  <div class="page-header-inner">
+    <div class="header-text">
+      <span class="service-badge">중앙환경분쟁조정위원회 공식 배상액 기준</span>
+      <h1>공사소음 피해 보상금 계산기</h1>
+      <p>건물 유형별 조건 입력 → 소음도 예측 → 세대 단위 보상금 산출</p>
+    </div>
+    <div class="license-chip" onclick="showLicenseInfo()" title="라이선스 정보">
+      ✅ <span id="license-status-text">인증됨</span>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+
+
+  <!-- ── 민원 주소 ── -->
+  <p class="sec-label">민원 주소 (건물 위치)</p>
+  <div class="card addr-search-wrap">
+    <span class="card-label">건물 주소 검색</span>
+    <span class="card-hint">공사 피해를 받은 건물의 주소를 검색하세요</span>
+
+    <button class="addr-search-btn" onclick="window.searchAddress()"
+      style="width:100%;height:42px;font-size:14px;font-weight:600;margin-bottom:10px;border-radius:8px">
+      🔍 &nbsp;주소 검색하기
+    </button>
+
+    <div class="addr-selected" id="addr-selected">
+      <div class="selected-label">✅ 선택된 주소</div>
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+        <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;background:#e6f7f1;color:#0a7a52;white-space:nowrap">도로명</span>
+        <span id="selected-road" style="font-size:14px;font-weight:500;color:#111"></span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:4px;background:#f0f0f0;color:#666;white-space:nowrap">지&nbsp;&nbsp;&nbsp;번</span>
+        <span id="selected-jibun" style="font-size:12px;color:#888"></span>
+      </div>
+    </div>
+
+    <div id="addr-detail-wrap" style="display:none;margin-top:10px">
+      <span style="display:block;font-size:11px;color:#aaa;margin-bottom:6px">상세 주소를 입력해주세요 (동·호수 등)</span>
+      <input type="text" id="addr-detail" class="addr-detail-input show"
+        placeholder="예: 101동 1001호, 3층 302호">
+    </div>
+  </div>
+
+  <p class="sec-label">공사 현장 정보</p>
+  <div class="grid2">
+    <div class="card">
+      <span class="card-label">공사 현장 대지 면적</span>
+      <span class="card-hint">공사가 진행되는 현장의 총 대지 면적</span>
+      <div class="input-row">
+        <input type="number" id="site-area" min="1" max="9999999" placeholder="면적 입력">
+        <span class="input-unit">m²</span>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button onclick="convertArea('pyeong')" style="flex:1;height:30px;font-size:12px;font-weight:500;border:1px solid #ddd;border-radius:6px;background:#fafafa;cursor:pointer;color:#555">평 → m²</button>
+        <button onclick="convertArea('sqm')" style="flex:1;height:30px;font-size:12px;font-weight:500;border:1px solid #ddd;border-radius:6px;background:#fafafa;cursor:pointer;color:#555">m² → 평</button>
+      </div>
+      <div id="area-converted" style="font-size:12px;color:#1a9e72;margin-top:6px;min-height:18px"></div>
+    </div>
+    <div class="card">
+      <span class="card-label">면적 단위 안내</span>
+      <span class="card-hint">단위 환산 참고</span>
+      <div style="font-size:12px;color:#666;line-height:2">
+        <div>1평 = <strong>3.305 m²</strong></div>
+        <div>1m² = <strong>0.3025 평</strong></div>
+        <div>100평 = <strong>330.5 m²</strong></div>
+        <div>1,000m² = <strong>약 302.5 평</strong></div>
+      </div>
+    </div>
+  </div>
+
+  <p class="sec-label">건물 유형</p>
+  <div id="btype-auto-notice" style="display:none;align-items:center;gap:8px;background:#e6f7f1;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:13px;color:#0a7a52">
+    <span style="font-size:16px">🏢</span>
+    <span id="btype-auto-text">주소 기반으로 건물 유형이 자동 설정되었습니다.</span>
+    <span style="margin-left:auto;font-size:11px;color:#1a9e72;cursor:pointer;text-decoration:underline" onclick="showBtypeTabs()">직접 변경</span>
+  </div>
+  <div class="btype-tabs" id="btype-tabs" style="display:flex;flex-wrap:wrap">
+    <button class="btype-tab active" onclick="selectType('apt')">아파트</button>
+    <button class="btype-tab" onclick="selectType('officetel')">오피스텔</button>
+    <button class="btype-tab" onclick="selectType('house')">주택 (단독/다가구)</button>
+    <button class="btype-tab" onclick="selectType('commercial')">상가 (건물 전체)</button>
+  </div>
+
+  <p class="sec-label">공통 현장 정보</p>
+  <div class="card">
+      <span class="card-label">야간 작업 여부</span>
+      <span class="card-hint">22시 이후 작업 포함 여부</span>
+      <div class="input-row">
+        <select id="night">
+          <option value="0">없음 (주간만)</option>
+          <option value="4">일부 있음</option>
+          <option value="8">상시 야간 작업</option>
+        </select>
+      </div>
+    </div>
+  <div class="grid2">
+    <div class="card">
+      <span class="card-label">수인한도 기준</span>
+      <span class="card-hint">건물 유형에 따라 자동 설정</span>
+      <div class="input-row">
+        <select id="btype-limit">
+          <option value="65" selected>주거용 — 65 dB(A)</option>
+          <option value="70">상업·공업용 — 70 dB(A)</option>
+        </select>
+      </div>
+    </div>
+    <div class="card">
+      <span class="card-label">공사 기간</span>
+      <span class="card-hint">시작일과 종료일을 입력하면 기간이 자동 계산됩니다</span>
+      <div class="grid2" style="margin-bottom:8px;gap:8px">
+        <div>
+          <div style="font-size:11px;color:#aaa;margin-bottom:4px">공사 시작일</div>
+          <input type="date" id="dur-start" oninput="calcDuration()"
+            style="width:100%;height:38px;font-size:13px;padding:0 10px;border:1px solid #ddd;border-radius:8px;background:#fafafa;color:#111;outline:none">
+        </div>
+        <div>
+          <div style="font-size:11px;color:#aaa;margin-bottom:4px">공사 종료일</div>
+          <input type="date" id="dur-end" oninput="calcDuration()"
+            style="width:100%;height:38px;font-size:13px;padding:0 10px;border:1px solid #ddd;border-radius:8px;background:#fafafa;color:#111;outline:none">
+        </div>
+      </div>
+      <div style="margin-top:4px">
+        <span id="mon-val" style="font-size:13px;color:#1a9e72;font-weight:500"></span>
+      </div>
+      <input type="hidden" id="dur" value="90">
+      <input type="hidden" id="dur-val" value="90">
+    </div>
+  </div>
+
+  <div id="input-area"></div>
+
+  <p class="sec-label">층 구간별 높이 보정</p>
+  <div class="notice">
+    <span style="font-size:15px;flex-shrink:0">ℹ</span>
+    층수가 높을수록 차폐물이 줄어 소음이 증가합니다. 보정값(dB)과 세대 비율(%)을 현장에 맞게 조정하세요.
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>층 구간</th><th>높이 보정 (dB)</th><th>세대 비율 (%)</th></tr></thead>
+      <tbody id="floor-body"></tbody>
+    </table>
+  </div>
+
+  <!-- ── 배상 산정 기준 년도 선택 ── -->
+  <div class="card" style="margin-bottom:0;border-radius:12px 12px 0 0;border-bottom:none">
+    <span class="card-label">배상 산정 기준 년도</span>
+    <span class="card-hint">공사 피해 접수 시점에 맞는 기준 년도를 선택하세요</span>
+    <div id="year-btn-group" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"></div>
+    <div id="year-desc" style="font-size:12px;color:#888;margin-top:8px;min-height:16px"></div>
+  </div>
+
+  <button class="calc-btn" onclick="calc()" style="border-radius:0 0 12px 12px;margin-top:0">보상금 산출하기</button>
+
+  <div class="result" id="result">
+    <hr class="result-divider">
+    <p class="result-title">산출 결과</p>
+    <div class="summary-grid">
+      <div class="sum-card"><div class="sl">총 세대 수</div><div class="sv" id="s-hh">--</div><div class="ss">세대</div></div>
+      <div class="sum-card"><div class="sl">수인한도 초과 세대</div><div class="sv" id="s-over">--</div><div class="ss">세대</div></div>
+      <div class="sum-card highlight"><div class="sl">예상 배상 총액 (중간값)</div><div class="sv" id="s-total">--</div><div class="ss">원</div></div>
+    </div>
+    <p class="sec-label">구역·층별 상세 내역</p>
+    <div class="table-wrap">
+      <table class="detail-table">
+        <thead><tr><th>구역</th><th>층 구간</th><th>소음도</th><th>초과 여부</th><th>세대 수</th><th>세대당 최소</th><th>세대당 최대</th><th>소계 (중간값)</th></tr></thead>
+        <tbody id="res-body"></tbody>
+      </table>
+    </div>
+    <p class="sec-label">전체 배상금 범위</p>
+    <div class="range-box">
+      <div class="range-row"><span class="rl">최소 합계 <span style="font-size:11px;color:#ccc">(전 세대 하한값)</span></span><span id="r-min">--</span></div>
+      <div class="range-row"><span class="rl">중간값 합계 <span style="font-size:11px;color:#ccc">(공식 기준 중앙값)</span></span><span id="r-mid">--</span></div>
+      <div class="range-row"><span class="rl">최대 합계 <span style="font-size:11px;color:#ccc">(전 세대 상한값)</span></span><span id="r-max">--</span></div>
+    </div>
+    <p class="sec-label">적용 배상액 기준표 (천원 / 세대) — <span id="result-year-label" style="color:#1a9e72"></span></p>
+    <div class="table-wrap">
+      <table class="ref-table">
+        <thead><tr><th>피해기간</th><th>1~5 dB 초과</th><th>6~10 dB 초과</th><th>11~15 dB 초과</th><th>16~20 dB 초과</th></tr></thead>
+        <tbody>
+          <tr><td>6개월 이내</td><td>402~1,480</td><td>567~2,088</td><td>802~2,959</td><td>1,134~4,148</td></tr>
+          <tr><td>6개월~1년</td><td>1,480~1,894</td><td>2,088~2,682</td><td>2,959~3,789</td><td>4,148~5,365</td></tr>
+          <tr><td>1년~2년</td><td>1,894~2,309</td><td>2,682~3,263</td><td>3,789~4,618</td><td>5,365~6,527</td></tr>
+          <tr><td>2년~3년</td><td>2,309~2,558</td><td>3,263~3,622</td><td>4,618~5,117</td><td>6,527~7,232</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="src-box">
+      <div class="src-hd">적용 기준 출처</div>
+      <div class="src-row"><strong>소음 예측</strong> — ISO 9613-2 기반 간이 예측 (기하학적 확산 + 대기흡음 + 층별 차폐 보정)</div>
+      <div class="src-row"><strong>배상액 산정</strong> — 중앙환경분쟁조정위원회 「환경분쟁사건 배상액 산정기준」 피해배상액 참고자료<br><span style="color:#aaa">초과소음도 = 측정소음도 − 수인한도기준소음도 / 단위: 천원/세대</span></div>
+    </div>
+    <div class="disc">※ 본 결과는 공식 피해배상액 참고자료 기반 예측값입니다. 실제 배상금은 현장 소음 측정, 피해 입증, 협의 및 법원 판단에 따라 달라질 수 있습니다.</div>
+    <button class="reset-btn" onclick="reset()">↺ &nbsp;다시 계산하기</button>
+  </div>
+
+<!-- 주소 검색 모달 -->
+<div id="addr-modal">
+  <div id="addr-modal-inner">
+    <div id="addr-modal-header">
+      <span>주소 검색</span>
+      <button id="addr-modal-close" onclick="closeAddrModal()">✕</button>
+    </div>
+    <div id="addr-modal-body">
+      <div id="addr-embed-wrap" style="width:100%;height:100%"></div>
+    </div>
+  </div>
+</div>
+
+</main>
+
+<script>
+var _VK=["092f0334","e292d28c","f8d8db18","4da7ead8","52cac2f6","f88e9ea9","cc2cb111","5aab7ab9","b8f3ee4f","4476506a","c4e3a935","c7e8ed35","518b51f2","da91f0fa","99dc2dc5","5eba829e","5a6538ec","af17059b","0ded7f24","1c51a1b9","249d40cd","46eda73e","e6d3b3ca","28c72ca6","7dfbbdb7","9466d4d0","40ea96b5","bba0838a","8d2a45a9","9fe4ff2f","6d11abe4","89651242","5337a53c","fa049477","036c6714","f4cf4f61","c93dd91d","63285288","97f1d1e5","2c60cbde","875385ad","8f63769f","ad45a9a3","cbfe9e48","c5402cb9","2aca0dd4","57f29e81","b6954e4d","944a4a17","20286f9d","a6cd0715","f0572ee8","5c041ebc","bf6e5ace","88490b9c","7c433f72","94706e6c","a5d4ce26","b2e5fa4e","52a27c70","30a8c6cc","62714493","1ed3258d","1737dc85","0a280900","19641312","e91d1f66","cb6a7721","07c6e16e","d5fd1269","cbb278fb","12f3fad9","6563e957","5060823d","190fa322","dea216cf","8fa16768","3864d899","d2301e4b","f13e8311","32f5f743","39cfec72","215e6101","2e68edb3","6c22d92b","b668ebe4","1d88f11e","9deb3e4d","5f67d52a","f7f1cc94","81143a48","f7aeb40e","01a803c1","0d44d99a","cd99cc1b","e69da7de","212c76f0","f882ed58","95d72be2","6c8aa688"];
+
+
+var attemptCount = 0;
+var MAX_ATTEMPTS = 5;
+
+function verifyLicense() {
+  var key = (document.getElementById('license-input').value || '').trim().toUpperCase();
+  var errEl = document.getElementById('license-error');
+  var attEl = document.getElementById('attempts-msg');
+
+  errEl.style.display = 'none';
+
+  if (attemptCount >= MAX_ATTEMPTS) {
+    errEl.textContent = '인증 시도 횟수를 초과했습니다. 페이지를 새로고침해주세요.';
+    errEl.style.display = 'block';
+    return;
+  }
+  if (!key) {
+    errEl.textContent = '라이선스 키를 입력해주세요.';
+    errEl.style.display = 'block';
+    return;
+  }
+  var pattern = /^NOISE-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/;
+  if (!pattern.test(key)) {
+    errEl.textContent = '키 형식이 맞지 않습니다. 이메일로 받은 키를 그대로 입력해주세요.';
+    errEl.style.display = 'block';
+    return;
+  }
+
+  // 해시 계산
+  function _h(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) {
+      h = ((h << 5) + h + s.charCodeAt(i)) & 0xFFFFFFFF;
+    }
+    var r = (h >>> 0).toString(16);
+    while (r.length < 8) r = '0' + r;
+    return r;
+  }
+  var s = key + 'KICAB_NOISE_2024_SECURE';
+  for (var i = 0; i < 8; i++) {
+    s = _h(s) + s.split('').reverse().join('').slice(0, 8);
+  }
+  var hv = _h(s);
+
+  if (_VK.indexOf(hv) >= 0) {
+    // 기기 등록
+    var fi = [navigator.userAgent, screen.width, screen.height, new Date().getTimezoneOffset()].join('|');
+    var fp = String(Math.abs(fi.split('').reduce(function(a,c){return ((a<<5)-a+c.charCodeAt(0))|0;}, 0)));
+    var stored = localStorage.getItem('_k_' + hv);
+    if (stored && stored !== fp) {
+      errEl.textContent = '이 키는 이미 다른 기기에서 사용 중입니다. 문의: www.kicab.co.kr';
+      errEl.style.display = 'block';
+      return;
+    }
+    if (!stored) localStorage.setItem('_k_' + hv, fp);
+
+    // 인증 성공
+    sessionStorage.setItem('noise_licensed', 'true');
+    sessionStorage.setItem('noise_key', key);
+    document.getElementById('lock-screen').style.display = 'none';
+    document.getElementById('license-status-text').textContent = '인증됨 · ' + key.slice(0,10) + '...';
+  } else {
+    attemptCount++;
+    errEl.textContent = '유효하지 않은 키입니다. 이메일을 다시 확인해주세요.';
+    errEl.style.display = 'block';
+    if (MAX_ATTEMPTS - attemptCount > 0) {
+      attEl.textContent = '남은 시도 횟수: ' + (MAX_ATTEMPTS - attemptCount) + '회';
+    } else {
+      attEl.textContent = '시도 횟수를 모두 사용했습니다. 페이지를 새로고침해주세요.';
+    }
+  }
+}
+
+function showError(msg) {
+  const errEl = document.getElementById('license-error');
+  const input = document.getElementById('license-input');
+  errEl.textContent = msg;
+  errEl.style.display = 'block';
+  input.classList.add('error');
+  setTimeout(() => input.classList.remove('error'), 2000);
+}
+
+function showLicenseInfo() {
+  const key = sessionStorage.getItem('noise_key') || '';
+  alert(`✅ 인증된 라이선스\n\n키: ${key}\n\n※ 이 키는 1인 사용 전용입니다.`);
+}
+
+// 세션 유지 확인
+window.addEventListener('load', function() {
+  if (sessionStorage.getItem('noise_licensed') === 'true') {
+    document.getElementById('lock-screen').style.display = 'none';
+    const key = sessionStorage.getItem('noise_key') || '';
+    document.getElementById('license-status-text').textContent =
+      '인증됨 · ' + key.slice(0,10) + '...';
+  }
+});
+
+//  계산기 로직
+// ════════════════════════════════════════
+// 배상 산정 기준 데이터 (년도별)
+// 단위: 천원/세대
+// 추가 방법: 아래 COMP_STANDARDS 에 새 년도 객체 추가
+// ════════════════════════════════════════
+var COMP_STANDARDS = {
+  2022: {
+    label: '2022년 기준 (2022.3.8 시행)',
+    data: [
+      [[402,1480],[567,2088],[802,2959],[1134,4148]],
+      [[1480,1894],[2088,2682],[2959,3789],[4148,5365]],
+      [[1894,2309],[2682,3263],[3789,4618],[5365,6527]],
+      [[2309,2558],[3263,3622],[4618,5117],[6527,7232]],
+    ]
+  },
+  // ══ 추가 년도 데이터 (아래에 직접 입력) ════════
+  // 2016년 기준 (2020년 이전 사건 적용)
+  // ※ 아래 숫자를 실제 기준표 값으로 교체하세요
+  2016: {
+    label: '2016년 기준 (2016~2021년 적용)',
+    data: [
+      [[0,0],[0,0],[0,0],[0,0]],  // 6개월 이내  ← 실제값 입력 필요
+      [[0,0],[0,0],[0,0],[0,0]],  // 6개월~1년   ← 실제값 입력 필요
+      [[0,0],[0,0],[0,0],[0,0]],  // 1년~2년     ← 실제값 입력 필요
+      [[0,0],[0,0],[0,0],[0,0]],  // 2년~3년     ← 실제값 입력 필요
+    ]
+  },
+  // 2024년 기준 (2024.1.1 이후 적용)
+  // ※ 아래 숫자를 실제 기준표 값으로 교체하세요
+  2024: {
+    label: '2024년 기준 (2024.1.1 이후 적용)',
+    data: [
+      [[0,0],[0,0],[0,0],[0,0]],  // 6개월 이내  ← 실제값 입력 필요
+      [[0,0],[0,0],[0,0],[0,0]],  // 6개월~1년   ← 실제값 입력 필요
+      [[0,0],[0,0],[0,0],[0,0]],  // 1년~2년     ← 실제값 입력 필요
+      [[0,0],[0,0],[0,0],[0,0]],  // 2년~3년     ← 실제값 입력 필요
+    ]
+  },
+};
+
+// 현재 선택된 년도 기준
+var selectedYear = 2022;
+var COMP = COMP_STANDARDS[selectedYear];
+const FLOOR_DEFAULTS=[
+  {label:'1~5층',  mid:3,  dbCorr:-4.0,ratio:25},
+  {label:'6~10층', mid:8,  dbCorr:-1.5,ratio:25},
+  {label:'11~15층',mid:13, dbCorr: 1.5,ratio:25},
+  {label:'16~20층',mid:18, dbCorr: 3.5,ratio:25},
+];
+
+let currentType='apt', aptDongs=[], simpleDongs=[];
+let _id=0;
+const uid=()=>++_id;
+
+function selectType(t, auto){
+  currentType=t;
+  document.querySelectorAll('.btype-tab').forEach((el,i)=>{
+    el.classList.toggle('active',['apt','officetel','house','commercial'][i]===t);
+  });
+  document.getElementById('btype-limit').value=(t==='commercial')?'70':'65';
+  renderInputArea();
+  // 자동 감지 배너 숨기기 (수동 변경 시)
+  if (!auto) {
+    document.getElementById('btype-auto-notice').style.display='none';
+    document.getElementById('btype-tabs').style.display='flex';
+  }
+}
+
+function showBtypeTabs() {
+  document.getElementById('btype-auto-notice').style.display='none';
+  document.getElementById('btype-tabs').style.display='flex';
+}
+
+function autoDetectBtype(data) {
+  var bname = (data.buildingName || '').toLowerCase();
+  var apt   = data.apartment;
+  var type, label;
+
+  if (apt === 'Y') {
+    type = 'apt'; label = '🏢 아파트로 자동 감지되었습니다.';
+  } else if (bname.includes('오피스텔')) {
+    type = 'officetel'; label = '🏙️ 오피스텔로 자동 감지되었습니다.';
+  } else if (bname.includes('상가') || bname.includes('쇼핑') || bname.includes('마트') || bname.includes('몰')) {
+    type = 'commercial'; label = '🏪 상가로 자동 감지되었습니다.';
+  } else if (apt === 'N' && !bname) {
+    type = 'house'; label = '🏠 주택으로 자동 감지되었습니다.';
+  } else {
+    // 판별 불가 - 탭 그대로 표시
+    document.getElementById('btype-auto-notice').style.display='none';
+    document.getElementById('btype-tabs').style.display='flex';
+    return;
+  }
+
+  // 자동 설정
+  selectType(type, true);
+  document.getElementById('btype-auto-text').textContent = label;
+  document.getElementById('btype-auto-notice').style.display='flex';
+  document.getElementById('btype-tabs').style.display='none';
+}
+
+function renderInputArea(){
+  const area=document.getElementById('input-area');
+  if(currentType==='apt') area.innerHTML=renderApt();
+  else if(currentType==='officetel') area.innerHTML=renderOfficetel();
+  else area.innerHTML=renderSimple();
+  attachEvents();
+}
+
+function renderApt(){
+  if(aptDongs.length===0){
+    aptDongs=[{id:uid(),name:'101동',lines:[
+      {id:uid(),name:'1-2라인',dist:50,hh:40},
+      {id:uid(),name:'3-4라인',dist:80,hh:40},
+    ]}];
+  }
+  const blocks=aptDongs.map(dong=>`
+    <div class="block" id="dong-${dong.id}">
+      <div class="block-header">
+        <div class="block-header-left">
+          <input class="block-name-input" data-dong="${dong.id}" value="${dong.name}" placeholder="동 이름">
+        </div>
+        <button class="del-btn" onclick="delDong(${dong.id})">동 삭제</button>
+      </div>
+      <div class="lines-wrap">
+        ${dong.lines.map(line=>renderLine(dong.id,line)).join('')}
+        <button class="add-line-btn" onclick="addLine(${dong.id})">+ 라인 추가</button>
+      </div>
+    </div>`).join('');
+  return `
+    <p class="sec-label">동 · 라인별 정보</p>
+    <div class="notice"><span style="font-size:15px;flex-shrink:0">ℹ</span>
+      동을 추가하고, 각 동 안에 라인을 자유롭게 추가/삭제할 수 있습니다.
+    </div>
+    <div class="block-container">${blocks}</div>
+    <button class="add-block-btn" onclick="addDong()">+ 동 추가</button>`;
+}
+
+function renderLine(dongId,line){
+  return `
+    <div class="line-block" id="line-${line.id}">
+      <input class="line-label-input" data-line="${line.id}" value="${line.name}" placeholder="라인명">
+      <div class="line-field"><span>거리</span><input type="number" data-line-dist="${line.id}" value="${line.dist}" min="1" max="2000"><span>m</span></div>
+      <div class="line-field"><span>세대수</span><input type="number" data-line-hh="${line.id}" value="${line.hh}" min="1" max="9999"><span>세대</span></div>
+      <button class="del-btn" style="margin-left:auto" onclick="delLine(${dongId},${line.id})">삭제</button>
+    </div>`;
+}
+
+function renderOfficetel(){
+  if(simpleDongs.length===0) simpleDongs=[{id:uid(),name:'A동',dist:50,hh:60}];
+  const blocks=simpleDongs.map(d=>`
+    <div class="block" id="sdong-${d.id}">
+      <div class="block-header">
+        <div class="block-header-left"><input class="block-name-input" data-sdong="${d.id}" value="${d.name}" placeholder="동 이름"></div>
+        <button class="del-btn" onclick="delSimpleDong(${d.id})">삭제</button>
+      </div>
+      <div class="block-body">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+          <label style="font-size:12px;font-weight:600;color:#666;min-width:80px">거리</label>
+          <input type="number" class="tbl-input md" data-sdist="${d.id}" value="${d.dist}" min="1" max="2000">
+          <span class="tbl-unit">m</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <label style="font-size:12px;font-weight:600;color:#666;min-width:80px">총 세대 수</label>
+          <input type="number" class="tbl-input md" data-shh="${d.id}" value="${d.hh}" min="1" max="9999">
+          <span class="tbl-unit">세대</span>
+        </div>
+      </div>
+    </div>`).join('');
+  return `<p class="sec-label">동별 정보</p><div>${blocks}</div><button class="add-block-btn" onclick="addSimpleDong()">+ 동 추가</button>`;
+}
+
+function renderSimple(){
+  const label={house:'주택',commercial:'상가'}[currentType]||'건물';
+  return `
+    <p class="sec-label">${label} 정보</p>
+    <div class="notice"><span style="font-size:15px;flex-shrink:0">ℹ</span>동 구분 없이 건물 전체 기준으로 입력합니다.</div>
+    <div class="grid2">
+      <div class="card">
+        <span class="card-label">공사 현장까지 거리</span>
+        <span class="card-hint">건물 기준 직선 거리</span>
+        <div class="input-row"><input type="number" id="simple-dist" min="1" max="2000" value="50"><span class="input-unit">m</span></div>
+      </div>
+      <div class="card">
+        <span class="card-label">총 세대(호) 수</span>
+        <span class="card-hint">전체 피해 세대 또는 호수</span>
+        <div class="input-row"><input type="number" id="simple-hh" min="1" max="9999" value="10"><span class="input-unit">세대</span></div>
+      </div>
+    </div>`;
+}
+
+function attachEvents(){
+  document.querySelectorAll('[data-dong]').forEach(el=>{el.oninput=e=>{const d=aptDongs.find(d=>d.id==e.target.dataset.dong);if(d)d.name=e.target.value}});
+  document.querySelectorAll('[data-line]').forEach(el=>{el.oninput=e=>{aptDongs.forEach(d=>{const ln=d.lines.find(l=>l.id==e.target.dataset.line);if(ln)ln.name=e.target.value})}});
+  document.querySelectorAll('[data-line-dist]').forEach(el=>{el.oninput=e=>{aptDongs.forEach(d=>{const ln=d.lines.find(l=>l.id==e.target.dataset.lineDist);if(ln)ln.dist=parseFloat(e.target.value)||50})}});
+  document.querySelectorAll('[data-line-hh]').forEach(el=>{el.oninput=e=>{aptDongs.forEach(d=>{const ln=d.lines.find(l=>l.id==e.target.dataset.lineHh);if(ln)ln.hh=parseInt(e.target.value)||0})}});
+  document.querySelectorAll('[data-sdong]').forEach(el=>{el.oninput=e=>{const d=simpleDongs.find(d=>d.id==e.target.dataset.sdong);if(d)d.name=e.target.value}});
+  document.querySelectorAll('[data-sdist]').forEach(el=>{el.oninput=e=>{const d=simpleDongs.find(d=>d.id==e.target.dataset.sdist);if(d)d.dist=parseFloat(e.target.value)||50}});
+  document.querySelectorAll('[data-shh]').forEach(el=>{el.oninput=e=>{const d=simpleDongs.find(d=>d.id==e.target.dataset.shh);if(d)d.hh=parseInt(e.target.value)||0}});
+}
+
+function addDong(){aptDongs.push({id:uid(),name:`${aptDongs.length+100+1}동`,lines:[{id:uid(),name:'1-2라인',dist:50,hh:40}]});renderInputArea()}
+function delDong(id){if(aptDongs.length<=1)return alert('최소 1개 동이 필요합니다.');aptDongs=aptDongs.filter(d=>d.id!==id);renderInputArea()}
+function addLine(dongId){const d=aptDongs.find(d=>d.id===dongId);if(!d)return;d.lines.push({id:uid(),name:`${d.lines.length+1}라인`,dist:50,hh:20});renderInputArea()}
+function delLine(dongId,lineId){const d=aptDongs.find(d=>d.id===dongId);if(!d||d.lines.length<=1)return alert('최소 1개 라인이 필요합니다.');d.lines=d.lines.filter(l=>l.id!==lineId);renderInputArea()}
+function addSimpleDong(){simpleDongs.push({id:uid(),name:`${String.fromCharCode(65+simpleDongs.length)}동`,dist:50,hh:60});renderInputArea()}
+function delSimpleDong(id){if(simpleDongs.length<=1)return alert('최소 1개 동이 필요합니다.');simpleDongs=simpleDongs.filter(d=>d.id!==id);renderInputArea()}
+
+function buildFloorTable(){
+  document.getElementById('floor-body').innerHTML=FLOOR_DEFAULTS.map((f,i)=>`
+    <tr>
+      <td style="font-weight:600">${f.label}</td>
+      <td><input type="number" class="tbl-input sm" id="fc-${i}" step="0.5" value="${f.dbCorr}"><span class="tbl-unit">dB</span></td>
+      <td><input type="number" class="tbl-input sm" id="fr-${i}" step="1" min="1" max="100" value="${f.ratio}"><span class="tbl-unit">%</span></td>
+    </tr>`).join('');
+}
+
+function onDur(v) {
+  document.getElementById('dur-val').value = v;
+  document.getElementById('dur').value = v;
+  document.getElementById('mon-val').textContent = '(' + (v/30).toFixed(1) + '개월)';
+}
+
+function onDurInput(v) {
+  var days = parseInt(v) || 0;
+  document.getElementById('dur-val').value = days;
+  document.getElementById('mon-val').textContent = days > 0 ? '(' + (days/30).toFixed(1) + '개월)' : '';
+  // 날짜 필드 초기화
+  document.getElementById('dur-start').value = '';
+  document.getElementById('dur-end').value = '';
+}
+
+function calcDuration() {
+  var s = document.getElementById('dur-start').value;
+  var e = document.getElementById('dur-end').value;
+  if (!s || !e) return;
+  var start = new Date(s);
+  var end   = new Date(e);
+  if (end < start) {
+    document.getElementById('mon-val').textContent = '⚠️ 종료일이 시작일보다 앞습니다';
+    document.getElementById('mon-val').style.color = '#e05050';
+    return;
+  }
+  document.getElementById('mon-val').style.color = '#1a9e72';
+  var days = Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1;
+  document.getElementById('dur').value = days;
+  document.getElementById('dur-val').value = days;
+  document.getElementById('mon-val').textContent = '(' + (days/30).toFixed(1) + '개월)  →  ' + days + '일';
+}
+
+function calcNoise(dist,floorMid,equipDb,nightBonus,dbCorr){
+  const h=(floorMid-1)*3,slant=Math.sqrt(dist*dist+h*h);
+  const geom=20*Math.log10(Math.max(slant,1)/10),air=0.005*slant;
+  return Math.round((equipDb-geom-air+dbCorr+parseFloat(nightBonus))*10)/10;
+}
+function getOverCol(o){if(o<=0)return -1;if(o<=5)return 0;if(o<=10)return 1;if(o<=15)return 2;return 3}
+function getPeriodRow(m){if(m<=6)return 0;if(m<=12)return 1;if(m<=24)return 2;return 3}
+function getComp(overDb,months){
+  const col=getOverCol(overDb);if(col<0)return{min:0,mid:0,max:0};
+  const [mn,mx]=COMP.data[getPeriodRow(months)][col];
+  return{min:mn,mid:Math.round((mn+mx)/2),max:mx};
+}
+function fmtWon(n){const w=n*1000;if(w>=100000000)return(w/100000000).toFixed(1)+'억';if(w>=10000)return Math.round(w/10000).toLocaleString()+'만';return w.toLocaleString()}
+function fmtWonFull(w){if(w>=100000000){const ok=Math.floor(w/100000000),man=Math.round((w%100000000)/10000);return man>0?ok+'억 '+man.toLocaleString()+'만원':ok+'억원'}return Math.round(w/10000).toLocaleString()+'만원'}
+function badge(o){if(o<=0)return'<span class="dbadge badge-ok">기준 이하</span>';if(o<=5)return`<span class="dbadge badge-lv1">+${o.toFixed(1)} dB</span>`;if(o<=10)return`<span class="dbadge badge-lv2">+${o.toFixed(1)} dB</span>`;return`<span class="dbadge badge-lv3">+${o.toFixed(1)} dB</span>`}
+
+function calc(){
+  const equipDb=97;
+  const nightBonus=parseFloat(document.getElementById('night').value);
+  const limit=parseFloat(document.getElementById('btype-limit').value);
+  const days=parseFloat(document.getElementById('dur').value)||90;
+  const months=days/30;
+  const floors=FLOOR_DEFAULTS.map((f,i)=>({label:f.label,mid:f.mid,dbCorr:parseFloat(document.getElementById(`fc-${i}`).value)||f.dbCorr,ratio:parseFloat(document.getElementById(`fr-${i}`).value)||f.ratio}));
+  const totalRatio=floors.reduce((s,f)=>s+f.ratio,0);
+  let zones=[];
+  if(currentType==='apt'){
+    aptDongs.forEach(d=>{
+      d.lines.forEach(ln=>{
+        const de=document.querySelector(`[data-line-dist="${ln.id}"]`),he=document.querySelector(`[data-line-hh="${ln.id}"]`),ne=document.querySelector(`[data-line="${ln.id}"]`);
+        if(de)ln.dist=parseFloat(de.value)||ln.dist;if(he)ln.hh=parseInt(he.value)||ln.hh;if(ne)ln.name=ne.value||ln.name;
+        const dne=document.querySelector(`[data-dong="${d.id}"]`);if(dne)d.name=dne.value||d.name;
+        zones.push({name:`${d.name} ${ln.name}`,dist:ln.dist,hh:ln.hh});
+      });
+    });
+  } else if(currentType==='officetel'){
+    simpleDongs.forEach(d=>{
+      const de=document.querySelector(`[data-sdist="${d.id}"]`),he=document.querySelector(`[data-shh="${d.id}"]`),ne=document.querySelector(`[data-sdong="${d.id}"]`);
+      if(de)d.dist=parseFloat(de.value)||d.dist;if(he)d.hh=parseInt(he.value)||d.hh;if(ne)d.name=ne.value||d.name;
+      zones.push({name:d.name,dist:d.dist,hh:d.hh});
+    });
+  } else {
+    const dist=parseFloat(document.getElementById('simple-dist').value)||50;
+    const hh=parseInt(document.getElementById('simple-hh').value)||10;
+    zones.push({name:{house:'주택',commercial:'상가'}[currentType]||'건물',dist,hh});
+  }
+  let totalMin=0,totalMid=0,totalMax=0,overHH=0,totalHH=0;const rows=[];
+  zones.forEach(zone=>{
+    totalHH+=zone.hh;
+    floors.forEach(fl=>{
+      const db=calcNoise(zone.dist,fl.mid,equipDb,nightBonus,fl.dbCorr);
+      const overDb=Math.max(0,db-limit),comp=getComp(overDb,months);
+      const flHH=Math.round(zone.hh*(fl.ratio/totalRatio));
+      if(overDb>0)overHH+=flHH;
+      totalMin+=comp.min*flHH;totalMid+=comp.mid*flHH;totalMax+=comp.max*flHH;
+      rows.push({zone:zone.name,floor:fl.label,db,overDb,comp,flHH});
+    });
+  });
+  let prev='';
+  document.getElementById('res-body').innerHTML=rows.map(r=>{const show=r.zone!==prev;prev=r.zone;return`<tr><td>${show?`<strong>${r.zone}</strong>`:''}</td><td>${r.floor}</td><td>${r.db.toFixed(1)} dB</td><td>${badge(r.overDb)}</td><td>${r.flHH.toLocaleString()} 세대</td><td>${r.comp.min>0?r.comp.min.toLocaleString()+'천원':'-'}</td><td>${r.comp.max>0?r.comp.max.toLocaleString()+'천원':'-'}</td><td>${r.comp.mid>0?fmtWon(r.comp.mid)+'원':'-'}</td></tr>`}).join('')+`<tr class="total-row"><td colspan="7" style="text-align:right;padding-right:14px">합계</td><td>${fmtWon(totalMid)}원</td></tr>`;
+  document.getElementById('s-hh').textContent=totalHH.toLocaleString();
+  document.getElementById('s-over').textContent=overHH.toLocaleString();
+  document.getElementById('s-total').textContent=fmtWon(totalMid);
+  document.getElementById('r-min').textContent=fmtWonFull(totalMin*1000);
+  document.getElementById('r-mid').textContent=fmtWonFull(totalMid*1000);
+  document.getElementById('r-max').textContent=fmtWonFull(totalMax*1000);
+  document.getElementById('result').classList.add('on');
+  document.getElementById('result').scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+function reset(){document.getElementById('result').classList.remove('on');window.scrollTo({top:0,behavior:'smooth'})}
+
+renderInputArea();
+buildFloorTable();
+</script>
+</body>
+</html>
