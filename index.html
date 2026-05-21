@@ -137,6 +137,53 @@ document.addEventListener('DOMContentLoaded', function() {
     if (e.target === this) closeAddrModal();
   });
 });
+
+window.autoDetectBtype = function(data) {
+  var bname = (data.buildingName || '').toLowerCase();
+  var apt   = data.apartment;
+  var type, label;
+
+  if (apt === 'Y') {
+    type = 'apt'; label = '🏢 아파트로 자동 감지되었습니다.';
+  } else if (bname.indexOf('오피스텔') >= 0) {
+    type = 'officetel'; label = '🏙️ 오피스텔로 자동 감지되었습니다.';
+  } else if (bname.indexOf('상가') >= 0 || bname.indexOf('쇼핑') >= 0 || bname.indexOf('마트') >= 0 || bname.indexOf('몰') >= 0) {
+    type = 'commercial'; label = '🏪 상가로 자동 감지되었습니다.';
+  } else if (apt === 'N') {
+    type = 'house'; label = '🏠 주택으로 자동 감지되었습니다.';
+  } else {
+    document.getElementById('btype-auto-notice').style.display = 'none';
+    document.getElementById('btype-tabs').style.display = 'flex';
+    return;
+  }
+
+  // 탭 버튼 active 상태 업데이트
+  var types = ['apt','officetel','house','commercial'];
+  document.querySelectorAll('.btype-tab').forEach(function(el, i) {
+    el.classList.toggle('active', types[i] === type);
+  });
+
+  // 수인한도 자동 설정
+  document.getElementById('btype-limit').value = (type === 'commercial') ? '70' : '65';
+
+  // currentType 업데이트 및 입력 영역 렌더
+  if (typeof selectType === 'function') {
+    selectType(type, true);
+  } else {
+    currentType = type;
+    renderInputArea();
+  }
+
+  // 배너 표시
+  document.getElementById('btype-auto-text').textContent = label;
+  document.getElementById('btype-auto-notice').style.display = 'flex';
+  document.getElementById('btype-tabs').style.display = 'none';
+};
+
+window.showBtypeTabs = function() {
+  document.getElementById('btype-auto-notice').style.display = 'none';
+  document.getElementById('btype-tabs').style.display = 'flex';
+};
 </script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
